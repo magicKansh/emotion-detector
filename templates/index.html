@@ -22,7 +22,7 @@
 </head>
 <body>
   <h1>How Are You Feeling?</h1>
-  <p>Upload a photo of someone (or use your webcam) and I'll guess how they feel. I know: <strong id="labels">loading the model…</strong></p>
+  <p>Upload a photo of someone (or use your webcam) and I'll guess how they feel. I know: <strong>{{ labels | join(", ") }}</strong></p>
 
   <div class="card">
     <div id="drop">📷 Drag and drop a photo here</div>
@@ -40,44 +40,20 @@
   </div>
   <p id="error"></p>
 
-<!-- These exact versions are what Teachable Machine's own sample code uses; newer tfjs breaks the image library -->
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
 <script>
-// Paste your link from Teachable Machine: Export Model -> Tensorflow.js -> Upload my model (keep the "/" at the end)
-const MODEL_URL = "https://teachablemachine.withgoogle.com/models/rjU6prTIi/";
-const HIDDEN = ["Fear", "Surprise", "Suprise", "Disgust"];  // emotions to leave out if your model still has them
-
 const video = document.getElementById("video"), preview = document.getElementById("preview");
 const snapBtn = document.getElementById("snapBtn");
-const error = msg => document.getElementById("error").textContent = msg;
-
-const modelReady = tmImage.load(MODEL_URL + "model.json", MODEL_URL + "metadata.json").then(m => {
-  document.getElementById("labels").textContent = m.getClassLabels().filter(l => !HIDDEN.includes(l)).join(", ");
-  return m;
-}).catch(err => {
-  document.getElementById("labels").textContent = "(model didn't load)";
-  error("Couldn't load the model. Check MODEL_URL in index.html. " + err.message);
-});
 
 async function send(blob) {
   preview.src = URL.createObjectURL(blob);
   preview.style.display = "block";
-  error("");
-  const model = await modelReady;
-  if (!model) return;
-  let img;
-  try { img = await createImageBitmap(blob); } catch { return error("That file isn't an image I can read."); }
-  // Square crop + grayscale, because the training faces (FER-2013) were square and gray
-  const side = Math.min(img.width, img.height), canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 224;
-  const ctx = canvas.getContext("2d");
-  ctx.filter = "grayscale(1)";
-  ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 224, 224);
-  const kept = (await model.predict(canvas)).filter(p => !HIDDEN.includes(p.className));
-  const total = kept.reduce((s, p) => s + p.probability, 0) || 1;  // rescale so the shown emotions add up to 100%
-  show(kept.map(p => ({ label: p.className, confidence: p.probability / total }))
-           .sort((a, b) => b.confidence - a.confidence));
+  document.getElementById("error").textContent = "";
+  const form = new FormData();
+  form.append("image", blob, "image.jpg");
+  const res = await fetch("/predict", { method: "POST", body: form });
+  const data = await res.json();
+  if (!res.ok) { document.getElementById("error").textContent = data.error; return; }
+  show(data.predictions);
 }
 
 function show(preds) {
@@ -109,7 +85,7 @@ document.addEventListener("drop", e => {
   drop.classList.remove("over");
   const file = [...e.dataTransfer.files].find(f => f.type.startsWith("image/"));
   if (file) send(file);
-  else error("That doesn't look like an image file.");
+  else document.getElementById("error").textContent = "That doesn't look like an image file.";
 });
 
 document.getElementById("camBtn").onclick = async () => {
