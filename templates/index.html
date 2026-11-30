@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Are You Feeling?</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; background: #f6f7fb; color: #222; }
+  h1 { margin-bottom: .2rem; }
+  .card { background: #fff; border-radius: 12px; padding: 1.2rem; margin: 1rem 0; box-shadow: 0 2px 8px #0001; }
+  button, label.btn { background: #4a5cff; color: #fff; border: 0; border-radius: 8px; padding: .6rem 1rem; font-size: 1rem; cursor: pointer; display: inline-block; }
+  button:disabled { background: #aab; cursor: default; }
+  video, img#preview { max-width: 100%; border-radius: 8px; margin-top: .8rem; display: none; }
+  .row { display: grid; grid-template-columns: 9rem 1fr 3.5rem; gap: .6rem; align-items: center; margin: .4rem 0; }
+  .bar { background: #e5e7f0; border-radius: 6px; height: 1rem; overflow: hidden; }
+  .fill { background: #4a5cff; height: 100%; width: 0; transition: width .3s; }
+  #answer { font-size: 1.5rem; font-weight: bold; }
+  #error { color: #c00; }
+  #drop { border: 3px dashed #b8bfe8; border-radius: 12px; padding: 2rem 1rem; text-align: center; color: #667; margin-bottom: 1rem; font-size: 1.1rem; transition: background .15s, border-color .15s; }
+  #drop.over { background: #eef0ff; border-color: #4a5cff; color: #4a5cff; }
+</style>
+</head>
+<body>
+  <h1>How Are You Feeling?</h1>
+  <p>Upload a photo of someone (or use your webcam) and I'll guess how they feel. I know: <strong>{{ labels | join(", ") }}</strong></p>
+
+  <div class="card">
+    <div id="drop">📷 Drag and drop a photo here</div>
+    <label class="btn" for="file">Upload a photo</label>
+    <input type="file" id="file" accept="image/*" hidden>
+    <button id="camBtn">Use webcam</button>
+    <button id="snapBtn" disabled>Take picture</button>
+    <video id="video" autoplay playsinline></video>
+    <img id="preview" alt="Your image">
+  </div>
+
+  <div class="card" id="results" hidden>
+    <div id="answer"></div>
+    <div id="bars"></div>
+  </div>
+  <p id="error"></p>
+
+<script>
+const video = document.getElementById("video"), preview = document.getElementById("preview");
+const snapBtn = document.getElementById("snapBtn");
+
+async function send(blob) {
+  preview.src = URL.createObjectURL(blob);
+  preview.style.display = "block";
+  document.getElementById("error").textContent = "";
+  const form = new FormData();
+  form.append("image", blob, "image.jpg");
+  const res = await fetch("/predict", { method: "POST", body: form });
+  const data = await res.json();
+  if (!res.ok) { document.getElementById("error").textContent = data.error; return; }
+  show(data.predictions);
+}
+
+function show(preds) {
+  document.getElementById("results").hidden = false;
+  const best = preds[0];
+  document.getElementById("answer").textContent =
+    `This person looks: ${best.label} (${Math.round(best.confidence * 100)}%)`;
+  const bars = document.getElementById("bars");
+  bars.innerHTML = "";
+  for (const p of preds) {
+    const pct = Math.round(p.confidence * 100);
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = `<span></span><div class="bar"><div class="fill"></div></div><span>${pct}%</span>`;
+    row.firstChild.textContent = p.label;  // textContent so labels can't inject HTML
+    bars.appendChild(row);
+    requestAnimationFrame(() => row.querySelector(".fill").style.width = pct + "%");
+  }
+}
+
+document.getElementById("file").onchange = e => { if (e.target.files[0]) send(e.target.files[0]); };
+
+// Drop anywhere on the page works; the box just lights up to show where
+const drop = document.getElementById("drop");
+document.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+document.addEventListener("dragleave", e => { if (!e.relatedTarget) drop.classList.remove("over"); });
+document.addEventListener("drop", e => {
+  e.preventDefault();  // stop the browser from just opening the image
+  drop.classList.remove("over");
+  const file = [...e.dataTransfer.files].find(f => f.type.startsWith("image/"));
+  if (file) send(file);
+  else document.getElementById("error").textContent = "That doesn't look like an image file.";
+});
+
+document.getElementById("camBtn").onclick = async () => {
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: true });
+    video.style.display = "block";
+    snapBtn.disabled = false;
+  } catch (err) {
+    document.getElementById("error").textContent = "Couldn't open the webcam: " + err.message;
+  }
+};
+
+snapBtn.onclick = () => {
+  const canvas = document.createElement("canvas");
+  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+  canvas.getContext("2d").drawImage(video, 0, 0);
+  canvas.toBlob(send, "image/jpeg");
+};
+</script>
+</body>
+</html>
